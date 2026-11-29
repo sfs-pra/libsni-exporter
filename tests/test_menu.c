@@ -299,6 +299,47 @@ static void test_rebuild_ids(void) {
     sni_exporter_free(tray);
 }
 
+static char *item_id_property(SniExporter *tray) {
+    GError *err = NULL;
+    GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+    g_assert_no_error(err);
+    /* async + main loop: the item is served from this thread */
+    MenuCallState state = {0};
+    g_dbus_connection_call(conn, sni_exporter_get_bus_name(tray), "/StatusNotifierItem",
+                           "org.freedesktop.DBus.Properties", "Get",
+                           g_variant_new("(ss)", "org.kde.StatusNotifierItem", "Id"),
+                           G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, on_menu_call_done, &state);
+    while (!state.done) {
+        g_main_context_iteration(NULL, TRUE);
+    }
+    g_assert_no_error(state.error);
+    GVariant *reply = state.result;
+    GVariant *value = NULL;
+    g_variant_get(reply, "(v)", &value);
+    char *id = g_variant_dup_string(value, NULL);
+    g_variant_unref(value);
+    g_variant_unref(reply);
+    g_object_unref(conn);
+    return id;
+}
+
+/* several items in one process: each one is served at /StatusNotifierItem of its own connection */
+static void test_two_items(void) {
+    SniExporter *a = make_tray("multi-a");
+    SniExporter *b = make_tray("multi-b");
+    drain();
+
+    char *id_a = item_id_property(a);
+    char *id_b = item_id_property(b);
+    g_assert_cmpstr(id_a, ==, "multi-a");
+    g_assert_cmpstr(id_b, ==, "multi-b");
+    g_free(id_a);
+    g_free(id_b);
+
+    sni_exporter_free(a);
+    sni_exporter_free(b);
+}
+
 int main(int argc, char **argv) {
     setup_bus();
     g_test_init(&argc, &argv, NULL);
@@ -308,6 +349,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/menu/event_dispatch",         test_event_dispatch);
     g_test_add_func("/menu/submenu_and_radio",      test_submenu_and_radio);
     g_test_add_func("/menu/rebuild_ids",            test_rebuild_ids);
+    g_test_add_func("/item/two_items",              test_two_items);
 
     int result = g_test_run();
     teardown_bus();

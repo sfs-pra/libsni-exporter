@@ -839,7 +839,20 @@ gboolean sni_exporter_start(SniExporter *self, GError **error) {
         return TRUE;
     }
 
-    self->connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, error);
+    /* A private connection per item: the item is registered with the watcher by the unique
+     * bus name at the fixed /StatusNotifierItem path, so several items in one process need
+     * their own connections. */
+    {
+        char *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, error);
+        if (address == NULL) {
+            return FALSE;
+        }
+        self->connection = g_dbus_connection_new_for_address_sync(
+            address,
+            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+            NULL, NULL, error);
+        g_free(address);
+    }
     if (self->connection == NULL) {
         return FALSE;
     }
@@ -921,6 +934,7 @@ void sni_exporter_stop(SniExporter *self) {
         self->menu_node_info = NULL;
     }
     if (self->connection != NULL) {
+        g_dbus_connection_close_sync(self->connection, NULL, NULL);
         g_object_unref(self->connection);
         self->connection = NULL;
     }
