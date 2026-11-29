@@ -58,6 +58,7 @@ struct _SniExporter {
     GDBusNodeInfo *menu_node_info;
 
     GPtrArray *menu_items;
+    GPtrArray *old_menu_items;  /* previous menu while a new one is being built */
     GArray *menu_parents;  /* stack of submenu ids, top = current parent */
     gint next_menu_id;
     gint next_info_index;
@@ -822,6 +823,9 @@ void sni_exporter_free(SniExporter *self) {
     if (self->menu_items != NULL) {
         g_ptr_array_unref(self->menu_items);
     }
+    if (self->old_menu_items != NULL) {
+        g_ptr_array_unref(self->old_menu_items);
+    }
     g_free(self);
 }
 
@@ -1095,11 +1099,49 @@ static void add_menu_item(SniExporter *self, SniExporterMenuItem *item) {
     g_ptr_array_add(self->menu_items, item);
 }
 
+/* Same items in the same order, ignoring ids (they differ between builds). */
+static gboolean menu_items_equal(GPtrArray *a, GPtrArray *b) {
+    gint base_a, base_b;
+
+    if (a->len != b->len) {
+        return FALSE;
+    }
+    if (a->len == 0) {
+        return TRUE;
+    }
+    base_a = ((SniExporterMenuItem *)g_ptr_array_index(a, 0))->id;
+    base_b = ((SniExporterMenuItem *)g_ptr_array_index(b, 0))->id;
+    for (guint i = 0; i < a->len; i++) {
+        SniExporterMenuItem *x = g_ptr_array_index(a, i);
+        SniExporterMenuItem *y = g_ptr_array_index(b, i);
+        /* separator and submenu action ids are generated from the item id */
+        gboolean generated = x->separator || g_str_has_prefix(x->action_id, "submenu-");
+        if (x->separator != y->separator
+            || (!generated && g_strcmp0(x->action_id, y->action_id) != 0)
+            || g_strcmp0(x->label, y->label) != 0
+            || g_strcmp0(x->icon_name, y->icon_name) != 0
+            || g_strcmp0(x->toggle_type, y->toggle_type) != 0
+            || x->enabled != y->enabled
+            || x->visible != y->visible
+            || x->toggle_state != y->toggle_state
+            || (x->parent_id != 0 ? x->parent_id - base_a : -1) != (y->parent_id != 0 ? y->parent_id - base_b : -1)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 void sni_exporter_menu_begin(SniExporter *self) {
     g_return_if_fail(self != NULL);
-    g_ptr_array_set_size(self->menu_items, 0);
+    if (self->old_menu_items != NULL) {
+        g_ptr_array_unref(self->old_menu_items);
+    }
+    self->old_menu_items = self->menu_items;
+    self->menu_items = g_ptr_array_new_with_free_func(menu_item_free);
     g_array_set_size(self->menu_parents, 0);
-    self->next_menu_id = 1;
+    /* Ids are not reused across builds: hosts such as sfwbar keep one widget per id
+     * and never change its type (separator, check, radio) on LayoutUpdated.
+     * NOTE: gint ids would overflow only after ~2^31 items. */
     self->next_info_index = 0;
 }
 
@@ -1213,6 +1255,17 @@ void sni_exporter_menu_end_submenu(SniExporter *self) {
 
 void sni_exporter_menu_end(SniExporter *self) {
     g_return_if_fail(self != NULL);
+    /* Nothing changed: keep the old items (and ids) and do not make hosts reload the menu */
+    if (self->old_menu_items != NULL && menu_items_equal(self->old_menu_items, self->menu_items)) {
+        g_ptr_array_unref(self->menu_items);
+        self->menu_items = self->old_menu_items;
+        self->old_menu_items = NULL;
+        return;
+    }
+    if (self->old_menu_items != NULL) {
+        g_ptr_array_unref(self->old_menu_items);
+        self->old_menu_items = NULL;
+    }
     self->menu_revision++;
     emit_layout_updated(self);
     /* Also emit the SNI-level NewMenu signal so hosts that cache the dbusmenu

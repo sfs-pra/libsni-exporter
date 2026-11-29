@@ -253,6 +253,52 @@ static void test_event_dispatch(void) {
 
 /* ── main ──────────────────────────────────────────── */
 
+static void build_menu(SniExporter *tray, gboolean with_b) {
+    sni_exporter_menu_begin(tray);
+    sni_exporter_menu_add_radio_item(tray, "out-a", "A", NULL, TRUE);
+    if (with_b) {
+        sni_exporter_menu_add_radio_item(tray, "out-b", "B", NULL, FALSE);
+    }
+    sni_exporter_menu_add_separator(tray);
+    sni_exporter_menu_add_action_item(tray, "quit", "Quit", NULL);
+    sni_exporter_menu_end(tray);
+    drain();
+}
+
+/* revision and id of the last top-level item */
+static void layout_info(SniExporter *tray, guint32 *revision, gint32 *last_id) {
+    GVariant *reply = call_menu(tray, "GetLayout",
+                                g_variant_new("(ii@as)", 0, -1, g_variant_new_strv(NULL, 0)));
+    g_variant_get_child(reply, 0, "u", revision);
+    GVariant *children = g_variant_get_child_value(g_variant_get_child_value(reply, 1), 2);
+    GVariant *last = g_variant_get_variant(g_variant_get_child_value(children, g_variant_n_children(children) - 1));
+    g_variant_get_child(last, 0, "i", last_id);
+    g_variant_unref(last);
+    g_variant_unref(children);
+    g_variant_unref(reply);
+}
+
+static void test_rebuild_ids(void) {
+    SniExporter *tray = make_tray("rebuild-test");
+    guint32 rev1, rev2, rev3;
+    gint32 id1, id2, id3;
+
+    build_menu(tray, FALSE);
+    layout_info(tray, &rev1, &id1);
+    /* identical rebuild: same ids, no new revision */
+    build_menu(tray, FALSE);
+    layout_info(tray, &rev2, &id2);
+    g_assert_cmpuint(rev2, ==, rev1);
+    g_assert_cmpint(id2, ==, id1);
+    /* changed menu: new revision and ids never used before */
+    build_menu(tray, TRUE);
+    layout_info(tray, &rev3, &id3);
+    g_assert_cmpuint(rev3, >, rev1);
+    g_assert_cmpint(id3, >, id1);
+
+    sni_exporter_free(tray);
+}
+
 int main(int argc, char **argv) {
     setup_bus();
     g_test_init(&argc, &argv, NULL);
@@ -261,6 +307,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/menu/action_item_no_toggle",  test_action_item_no_toggle);
     g_test_add_func("/menu/event_dispatch",         test_event_dispatch);
     g_test_add_func("/menu/submenu_and_radio",      test_submenu_and_radio);
+    g_test_add_func("/menu/rebuild_ids",            test_rebuild_ids);
 
     int result = g_test_run();
     teardown_bus();
