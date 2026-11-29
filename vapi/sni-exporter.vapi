@@ -94,6 +94,16 @@ namespace SniExporter {
         public void menu_add_toggle_item(string action_id, string label,
                                          string? icon_name, bool checked);
 
+        [CCode(cname = "sni_exporter_menu_add_radio_item")]
+        public void menu_add_radio_item(string action_id, string label,
+                                        string? icon_name, bool checked);
+
+        [CCode(cname = "sni_exporter_menu_begin_submenu")]
+        public void menu_begin_submenu(string label, string? icon_name);
+
+        [CCode(cname = "sni_exporter_menu_end_submenu")]
+        public void menu_end_submenu();
+
         [CCode(cname = "sni_exporter_menu_set_toggle_state")]
         public void menu_set_toggle_state(string action_id, bool checked);
 

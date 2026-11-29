@@ -29,11 +29,11 @@
 - callback на активацию пунктов меню
 - live-обновление label (зависит от host)
 - полная перестройка меню
+- подменю (`sni_exporter_menu_begin_submenu()` / `sni_exporter_menu_end_submenu()`, можно вкладывать)
+- пункты-флажки (`sni_exporter_menu_add_toggle_item()`) и радиопункты (`sni_exporter_menu_add_radio_item()`)
 
 Пока не реализовано:
 
-- submenus
-- check/radio items
 - overlay icon
 
 ## Сборка
@@ -105,8 +105,8 @@ make
 | Activate callback (левый клик) | да | **да** |
 | SecondaryActivate (средний клик) | да | **да** |
 | Scroll callback | да | **да** |
-| Submenus | да | пока нет |
-| Check/radio items | да | пока нет |
+| Submenus | да | **да** |
+| Check/radio items | да | **да** |
 | Attention icon | да | **да** |
 | Overlay icon | да | пока нет |
 | XAyatanaLabel | да | пока нет |

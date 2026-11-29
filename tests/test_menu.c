@@ -137,6 +137,54 @@ static void test_toggle_item_properties(void) {
     sni_exporter_free(tray);
 }
 
+/* ── test: submenu nesting and radio items in GetLayout ── */
+
+static void test_submenu_and_radio(void) {
+    SniExporter *tray = make_tray("submenu-test");
+
+    sni_exporter_menu_begin(tray);
+    sni_exporter_menu_add_action_item(tray, "top", "Top", NULL);
+    sni_exporter_menu_begin_submenu(tray, "Outputs", NULL);
+    sni_exporter_menu_add_radio_item(tray, "out-a", "A", NULL, TRUE);
+    sni_exporter_menu_add_radio_item(tray, "out-b", "B", NULL, FALSE);
+    sni_exporter_menu_end_submenu(tray);
+    sni_exporter_menu_add_action_item(tray, "after", "After", NULL);
+    sni_exporter_menu_end(tray);
+    drain();
+
+    GVariant *reply = call_menu(tray, "GetLayout",
+                                g_variant_new("(ii@as)", 0, -1, g_variant_new_strv(NULL, 0)));
+    GVariant *root = g_variant_get_child_value(reply, 1);
+    GVariant *top_children = g_variant_get_child_value(root, 2);
+    /* Top, Outputs, After at the top level; the radio items live inside Outputs */
+    g_assert_cmpuint(g_variant_n_children(top_children), ==, 3);
+
+    GVariant *sub = g_variant_get_variant(g_variant_get_child_value(top_children, 1));
+    GVariant *sub_props = g_variant_get_child_value(sub, 1);
+    GVariant *display = g_variant_lookup_value(sub_props, "children-display", G_VARIANT_TYPE_STRING);
+    g_assert_nonnull(display);
+    g_assert_cmpstr(g_variant_get_string(display, NULL), ==, "submenu");
+
+    GVariant *sub_children = g_variant_get_child_value(sub, 2);
+    g_assert_cmpuint(g_variant_n_children(sub_children), ==, 2);
+    GVariant *radio = g_variant_get_variant(g_variant_get_child_value(sub_children, 0));
+    GVariant *radio_props = g_variant_get_child_value(radio, 1);
+    GVariant *tt = g_variant_lookup_value(radio_props, "toggle-type", G_VARIANT_TYPE_STRING);
+    g_assert_cmpstr(g_variant_get_string(tt, NULL), ==, "radio");
+    GVariant *ts = g_variant_lookup_value(radio_props, "toggle-state", G_VARIANT_TYPE_INT32);
+    g_assert_cmpint(g_variant_get_int32(ts), ==, 1);
+
+    /* GetLayout for the submenu id alone returns only its two children */
+    gint32 sub_id = 0;
+    g_variant_get_child(sub, 0, "i", &sub_id);
+    GVariant *sub_reply = call_menu(tray, "GetLayout",
+                                    g_variant_new("(ii@as)", sub_id, -1, g_variant_new_strv(NULL, 0)));
+    GVariant *sub_root = g_variant_get_child_value(sub_reply, 1);
+    g_assert_cmpuint(g_variant_n_children(g_variant_get_child_value(sub_root, 2)), ==, 2);
+
+    sni_exporter_free(tray);
+}
+
 /* ── test 2: action item has NO toggle-type property ── */
 
 static void test_action_item_no_toggle(void) {
@@ -212,6 +260,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/menu/toggle_item_properties", test_toggle_item_properties);
     g_test_add_func("/menu/action_item_no_toggle",  test_action_item_no_toggle);
     g_test_add_func("/menu/event_dispatch",         test_event_dispatch);
+    g_test_add_func("/menu/submenu_and_radio",      test_submenu_and_radio);
 
     int result = g_test_run();
     teardown_bus();

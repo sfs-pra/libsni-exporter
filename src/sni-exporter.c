@@ -21,6 +21,7 @@ typedef struct {
     gboolean separator;
     char *toggle_type;
     gboolean toggle_state;
+    gint parent_id;  /* 0 = top level */
 } SniExporterMenuItem;
 
 struct _SniExporter {
@@ -57,6 +58,7 @@ struct _SniExporter {
     GDBusNodeInfo *menu_node_info;
 
     GPtrArray *menu_items;
+    GArray *menu_parents;  /* stack of submenu ids, top = current parent */
     gint next_menu_id;
     gint next_info_index;
     guint menu_revision;
@@ -312,7 +314,24 @@ static SniExporterMenuItem *find_menu_item_by_action(SniExporter *self, const ch
     return NULL;
 }
 
-static GVariant *build_menu_properties(const SniExporterMenuItem *item) {
+static gboolean menu_item_has_children(SniExporter *self, gint id) {
+    for (guint i = 0; i < self->menu_items->len; i++) {
+        SniExporterMenuItem *child = g_ptr_array_index(self->menu_items, i);
+        if (child->parent_id == id) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static gint current_menu_parent(SniExporter *self) {
+    if (self->menu_parents == NULL || self->menu_parents->len == 0) {
+        return 0;
+    }
+    return g_array_index(self->menu_parents, gint, self->menu_parents->len - 1);
+}
+
+static GVariant *build_menu_properties(SniExporter *self, const SniExporterMenuItem *item) {
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("a{sv}"));
 
@@ -331,7 +350,7 @@ static GVariant *build_menu_properties(const SniExporterMenuItem *item) {
             g_variant_builder_add(&builder, "{sv}", "toggle-state",
                                   g_variant_new_int32(item->toggle_state ? 1 : 0));
         }
-        if (item->id == 0) {
+        if (item->id == 0 || menu_item_has_children(self, item->id)) {
             g_variant_builder_add(&builder, "{sv}", "children-display", g_variant_new_string("submenu"));
         }
     }
@@ -343,15 +362,18 @@ static GVariant *build_menu_node(SniExporter *self, const SniExporterMenuItem *i
     GVariantBuilder children;
     g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
 
-    if (item->id == 0 && recursion_depth != 0) {
+    if (recursion_depth != 0) {
         for (guint i = 0; i < self->menu_items->len; i++) {
             SniExporterMenuItem *child = g_ptr_array_index(self->menu_items, i);
+            if (child->parent_id != item->id || child->id == item->id) {
+                continue;
+            }
             gint next_depth = recursion_depth > 0 ? recursion_depth - 1 : recursion_depth;
             g_variant_builder_add_value(&children, g_variant_new_variant(build_menu_node(self, child, next_depth)));
         }
     }
 
-    return g_variant_new("(i@a{sv}av)", item->id, build_menu_properties(item), &children);
+    return g_variant_new("(i@a{sv}av)", item->id, build_menu_properties(self, item), &children);
 }
 
 static SniExporterMenuItem *build_menu_root_item(void) {
@@ -600,7 +622,7 @@ static void menu_method_call(GDBusConnection *connection, const gchar *sender, c
         if (g_variant_n_children(ids_variant) == 0) {
             for (guint i = 0; i < self->menu_items->len; i++) {
                 SniExporterMenuItem *item = g_ptr_array_index(self->menu_items, i);
-                g_variant_builder_add(&builder, "(i@a{sv})", item->id, build_menu_properties(item));
+                g_variant_builder_add(&builder, "(i@a{sv})", item->id, build_menu_properties(self, item));
             }
         } else {
             for (gsize i = 0; i < g_variant_n_children(ids_variant); i++) {
@@ -608,7 +630,7 @@ static void menu_method_call(GDBusConnection *connection, const gchar *sender, c
                 gint id = g_variant_get_int32(child);
                 SniExporterMenuItem *item = find_menu_item_by_id(self, id);
                 if (item != NULL) {
-                    g_variant_builder_add(&builder, "(i@a{sv})", item->id, build_menu_properties(item));
+                    g_variant_builder_add(&builder, "(i@a{sv})", item->id, build_menu_properties(self, item));
                 }
                 g_variant_unref(child);
             }
@@ -753,6 +775,7 @@ SniExporter *sni_exporter_new_with_menu_path(const char *item_id, const char *me
     self->icon_name = g_strdup("");
     self->icon_theme_path = g_strdup("");
     self->menu_items = g_ptr_array_new_with_free_func(menu_item_free);
+    self->menu_parents = g_array_new(FALSE, FALSE, sizeof(gint));
     self->next_menu_id = 1;
     self->next_info_index = 0;
     self->menu_revision = 1;
@@ -792,6 +815,10 @@ void sni_exporter_free(SniExporter *self) {
     g_free(self->pixmap_data);
     g_free(self->attn_pixmap_data);
     g_free(self->attn_icon_name);
+    if (self->menu_parents != NULL) {
+        g_array_unref(self->menu_parents);
+        self->menu_parents = NULL;
+    }
     if (self->menu_items != NULL) {
         g_ptr_array_unref(self->menu_items);
     }
@@ -1062,9 +1089,16 @@ void sni_exporter_set_action_callback(SniExporter *self, SniExporterActionCallba
     self->action_destroy_notify = destroy_notify;
 }
 
+/* Appends an item under the submenu that is currently open (or the top level). */
+static void add_menu_item(SniExporter *self, SniExporterMenuItem *item) {
+    item->parent_id = current_menu_parent(self);
+    g_ptr_array_add(self->menu_items, item);
+}
+
 void sni_exporter_menu_begin(SniExporter *self) {
     g_return_if_fail(self != NULL);
     g_ptr_array_set_size(self->menu_items, 0);
+    g_array_set_size(self->menu_parents, 0);
     self->next_menu_id = 1;
     self->next_info_index = 0;
 }
@@ -1085,7 +1119,7 @@ void sni_exporter_menu_add_info_item(SniExporter *self, const char *label) {
 
     item = menu_item_new(action_id, label, FALSE, FALSE, "", self->next_menu_id++);
     self->next_info_index++;
-    g_ptr_array_add(self->menu_items, item);
+    add_menu_item(self, item);
     g_free(action_id);
 }
 
@@ -1095,7 +1129,7 @@ void sni_exporter_menu_add_separator(SniExporter *self) {
     g_return_if_fail(self != NULL);
 
     action_id = g_strdup_printf("separator-%d", self->next_menu_id);
-    g_ptr_array_add(self->menu_items,
+    add_menu_item(self,
                     menu_item_new(action_id, "", FALSE, TRUE, "", self->next_menu_id++));
     g_free(action_id);
 }
@@ -1104,7 +1138,7 @@ void sni_exporter_menu_add_action_item(SniExporter *self, const char *action_id,
     g_return_if_fail(self != NULL);
     g_return_if_fail(action_id != NULL);
 
-    g_ptr_array_add(self->menu_items,
+    add_menu_item(self,
                     menu_item_new(action_id,
                                   label != NULL ? label : "",
                                   TRUE,
@@ -1131,7 +1165,50 @@ void sni_exporter_menu_add_toggle_item(SniExporter *self,
                          self->next_menu_id++);
     item->toggle_type = g_strdup("checkmark");
     item->toggle_state = checked;
-    g_ptr_array_add(self->menu_items, item);
+    add_menu_item(self, item);
+}
+
+void sni_exporter_menu_add_radio_item(SniExporter *self,
+                                      const char *action_id,
+                                      const char *label,
+                                      const char *icon_name,
+                                      gboolean checked) {
+    SniExporterMenuItem *item;
+
+    g_return_if_fail(self != NULL);
+    g_return_if_fail(action_id != NULL);
+
+    item = menu_item_new(action_id,
+                         label != NULL ? label : "",
+                         TRUE,
+                         FALSE,
+                         icon_name != NULL ? icon_name : "",
+                         self->next_menu_id++);
+    item->toggle_type = g_strdup("radio");
+    item->toggle_state = checked;
+    add_menu_item(self, item);
+}
+
+void sni_exporter_menu_begin_submenu(SniExporter *self, const char *label, const char *icon_name) {
+    SniExporterMenuItem *item;
+    char *action_id;
+    gint id;
+
+    g_return_if_fail(self != NULL);
+
+    id = self->next_menu_id++;
+    action_id = g_strdup_printf("submenu-%d", id);
+    item = menu_item_new(action_id, label, TRUE, FALSE, icon_name, id);
+    g_free(action_id);
+    add_menu_item(self, item);
+    g_array_append_val(self->menu_parents, id);
+}
+
+void sni_exporter_menu_end_submenu(SniExporter *self) {
+    g_return_if_fail(self != NULL);
+    if (self->menu_parents->len > 0) {
+        g_array_set_size(self->menu_parents, self->menu_parents->len - 1);
+    }
 }
 
 void sni_exporter_menu_end(SniExporter *self) {
@@ -1185,7 +1262,7 @@ void sni_exporter_menu_set_toggle_state(SniExporter *self,
     }
 
     g_variant_builder_init(&updated, G_VARIANT_TYPE("a(ia{sv})"));
-    g_variant_builder_add(&updated, "(i@a{sv})", item->id, build_menu_properties(item));
+    g_variant_builder_add(&updated, "(i@a{sv})", item->id, build_menu_properties(self, item));
 
     g_variant_builder_init(&removed, G_VARIANT_TYPE("a(ias)"));
 

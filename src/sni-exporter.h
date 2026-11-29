@@ -241,6 +241,15 @@ void sni_exporter_menu_add_toggle_item(SniExporter *self,
                                        gboolean checked);
 
 /** Finish menu construction and emit LayoutUpdated signal. */
+/* Radio item (dbusmenu toggle-type "radio"); the caller keeps one item of a group checked. */
+void sni_exporter_menu_add_radio_item(SniExporter *self,
+                                      const char *action_id,
+                                      const char *label,
+                                      const char *icon_name,
+                                      gboolean checked);
+/* Items added between begin_submenu and end_submenu go into a submenu; submenus can nest. */
+void sni_exporter_menu_begin_submenu(SniExporter *self, const char *label, const char *icon_name);
+void sni_exporter_menu_end_submenu(SniExporter *self);
 void sni_exporter_menu_end(SniExporter *self);
 
 /**

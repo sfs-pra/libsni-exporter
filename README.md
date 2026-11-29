@@ -28,11 +28,11 @@ Implemented:
 - menu action callbacks
 - menu label live update (host-dependent)
 - full menu rebuild
+- submenus (`sni_exporter_menu_begin_submenu()` / `sni_exporter_menu_end_submenu()`, nestable)
+- check items (`sni_exporter_menu_add_toggle_item()`) and radio items (`sni_exporter_menu_add_radio_item()`)
 
 Not implemented yet:
 
-- submenus
-- check/radio menu items
 - overlay icon
 
 ## Build
@@ -104,8 +104,8 @@ What the demo shows:
 | Activate callback (left click) | yes | **yes** |
 | SecondaryActivate (middle click) | yes | **yes** |
 | Scroll callback | yes | **yes** |
-| Submenus | yes | not yet |
-| Check/radio menu items | yes | not yet |
+| Submenus | yes | **yes** |
+| Check/radio menu items | yes | **yes** |
 | Attention icon | yes | **yes** |
 | Overlay icon | yes | not yet |
 | XAyatanaLabel | yes | not yet |
