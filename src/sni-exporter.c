@@ -196,43 +196,28 @@ static char *build_bus_name(const char *item_id) {
 }
 
 static GVariant *build_empty_pixmap(void) {
-    return g_variant_parse(G_VARIANT_TYPE("a(iiay)"), "[]", NULL, NULL, NULL);
+    return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0);
+}
+
+/* One (iiay) pixmap. The bytes are copied in one block: a GVariant per byte made every
+ * IconPixmap read of a 48x48 icon (9216 bytes) cost thousands of allocations. */
+static GVariant *build_one_pixmap(gint w, gint h, const guint8 *data, gsize len) {
+    GVariant *bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, data, len, sizeof(guint8));
+    GVariant *item = g_variant_new("(ii@ay)", w, h, bytes);
+    return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), &item, 1);
 }
 
 static GVariant *build_pixmap_variant(SniExporter *self) {
-    GVariantBuilder outer_builder;
-
     if (!self->has_pixmap || self->pixmap_data == NULL || self->pixmap_len == 0) {
         return build_empty_pixmap();
     }
-
-    GVariant **bv = g_new(GVariant *, self->pixmap_len);
-    for (gsize i = 0; i < self->pixmap_len; i++) {
-        bv[i] = g_variant_new_byte(self->pixmap_data[i]);
-    }
-    GVariant *bytes = g_variant_new_array(G_VARIANT_TYPE_BYTE, bv, self->pixmap_len);
-    g_free(bv);
-
-    g_variant_builder_init(&outer_builder, G_VARIANT_TYPE("a(iiay)"));
-    g_variant_builder_add(&outer_builder, "(ii@ay)", self->pixmap_w, self->pixmap_h, bytes);
-    return g_variant_builder_end(&outer_builder);
+    return build_one_pixmap(self->pixmap_w, self->pixmap_h, self->pixmap_data, self->pixmap_len);
 }
 
 static GVariant *build_attention_pixmap_variant(SniExporter *self) {
-    GVariantBuilder outer_builder;
-
     if (!self->has_attn_pixmap || self->attn_pixmap_data == NULL || self->attn_pixmap_len == 0)
         return build_empty_pixmap();
-
-    GVariant **bv = g_new(GVariant *, self->attn_pixmap_len);
-    for (gsize i = 0; i < self->attn_pixmap_len; i++)
-        bv[i] = g_variant_new_byte(self->attn_pixmap_data[i]);
-    GVariant *bytes = g_variant_new_array(G_VARIANT_TYPE_BYTE, bv, self->attn_pixmap_len);
-    g_free(bv);
-
-    g_variant_builder_init(&outer_builder, G_VARIANT_TYPE("a(iiay)"));
-    g_variant_builder_add(&outer_builder, "(ii@ay)", self->attn_pixmap_w, self->attn_pixmap_h, bytes);
-    return g_variant_builder_end(&outer_builder);
+    return build_one_pixmap(self->attn_pixmap_w, self->attn_pixmap_h, self->attn_pixmap_data, self->attn_pixmap_len);
 }
 
 static GVariant *build_tooltip_variant(SniExporter *self) {

@@ -1,5 +1,5 @@
 project('sni-exporter', ['c'],
-  version: '0.3.2',
+  version: '0.3.3',
   license: 'MIT',
   default_options: ['warning_level=2']
 )

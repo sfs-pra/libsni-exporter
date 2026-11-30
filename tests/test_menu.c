@@ -340,6 +340,44 @@ static void test_two_items(void) {
     sni_exporter_free(b);
 }
 
+/* IconPixmap returns the bytes given to set_icon_argb, with the size */
+static void test_pixmap(void) {
+    SniExporter *tray = make_tray("pixmap-test");
+    guint8 argb[2 * 3 * 4];
+    for (gsize i = 0; i < sizeof argb; i++)
+        argb[i] = (guint8) (i * 7);
+    sni_exporter_set_icon_argb(tray, 2, 3, argb, sizeof argb);
+    drain();
+
+    GError *err = NULL;
+    GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+    g_assert_no_error(err);
+    MenuCallState state = {0};
+    g_dbus_connection_call(conn, sni_exporter_get_bus_name(tray), "/StatusNotifierItem",
+                           "org.freedesktop.DBus.Properties", "Get",
+                           g_variant_new("(ss)", "org.kde.StatusNotifierItem", "IconPixmap"),
+                           G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, on_menu_call_done, &state);
+    while (!state.done)
+        g_main_context_iteration(NULL, TRUE);
+    g_assert_no_error(state.error);
+    GVariant *value = NULL;
+    g_variant_get(state.result, "(v)", &value);
+    g_assert_cmpuint(g_variant_n_children(value), ==, 1);
+    gint32 w, h;
+    GVariant *bytes = NULL;
+    g_variant_get_child(value, 0, "(ii@ay)", &w, &h, &bytes);
+    g_assert_cmpint(w, ==, 2);
+    g_assert_cmpint(h, ==, 3);
+    gsize len = 0;
+    const guint8 *data = g_variant_get_fixed_array(bytes, &len, sizeof(guint8));
+    g_assert_cmpmem(data, len, argb, sizeof argb);
+    g_variant_unref(bytes);
+    g_variant_unref(value);
+    g_variant_unref(state.result);
+    g_object_unref(conn);
+    sni_exporter_free(tray);
+}
+
 int main(int argc, char **argv) {
     setup_bus();
     g_test_init(&argc, &argv, NULL);
@@ -350,6 +388,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/menu/submenu_and_radio",      test_submenu_and_radio);
     g_test_add_func("/menu/rebuild_ids",            test_rebuild_ids);
     g_test_add_func("/item/two_items",              test_two_items);
+    g_test_add_func("/item/pixmap",                 test_pixmap);
 
     int result = g_test_run();
     teardown_bus();
