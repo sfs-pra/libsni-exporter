@@ -23,13 +23,14 @@ Implemented:
 - icon theme path
 - attention icon by ARGB pixmap or theme name
 - activate / secondary activate / scroll callbacks
-- simple flat action menus with separators
+- action menus with separators
 - disabled info items
 - menu action callbacks
 - menu label live update (host-dependent)
 - full menu rebuild
 - submenus (`sni_exporter_menu_begin_submenu()` / `sni_exporter_menu_end_submenu()`, nestable)
 - check items (`sni_exporter_menu_add_toggle_item()`) and radio items (`sni_exporter_menu_add_radio_item()`)
+- several items in one process (each `SniExporter` has its own session bus connection)
 
 Not implemented yet:
 
@@ -50,7 +51,7 @@ The library exposes an opaque `SniExporter` handle with functions to:
 - set title, status and tooltip
 - set icon by ARGB pixmap or by theme name
 - handle left click, middle click and scroll events
-- build a simple flat dbusmenu
+- build a dbusmenu with submenus, check and radio items
 - receive menu activation callbacks
 
 ## Example
@@ -131,6 +132,27 @@ argb_be[dst + 3] = cairo_raw[src + 0];  /* B */
 
 See `minimal-tray.c` for a complete working example.
 
+## Menu rebuilds
+
+`sni_exporter_menu_begin()` ... `sni_exporter_menu_end()` replaces the whole menu. If the new
+menu is identical to the current one, nothing is emitted and the item ids stay the same, so
+calling it on every update is cheap. A changed menu gets fresh item ids: ids are never reused,
+because some hosts (sfwbar) keep one widget per id and never change its type, so a reused id
+would turn a radio item into a label or a separator into a checkbox.
+
+## Several items in one process
+
+Every `SniExporter` opens its own session bus connection in `sni_exporter_start()` (closed in
+`sni_exporter_stop()`). Items are registered with the watcher by the unique bus name and served
+at the fixed `/StatusNotifierItem` path, so on one shared connection only the first item could
+be exported. Create one `SniExporter` per tray icon.
+
+## Icons that change often
+
+`IconPixmap` is built as one byte array per read, so icons redrawn every second (graphs,
+counters) are cheap for the exporting program even though the host reads the pixmap on every
+`NewIcon`.
+
 ## ItemIsMenu behavior
 
 The library defaults to `ItemIsMenu=true`. Call `sni_exporter_set_item_is_menu(tray, FALSE)`
@@ -185,6 +207,7 @@ Tested or known-working hosts, in order of likely use:
 | Host | Platform | Left-click | Notes |
 |---|---|---|---|
 | **sfwbar** | Wayland | Opens menu | Ignores `ItemsPropertiesUpdated` — use `menu_begin()`/`menu_end()` for updates |
+| **WayPlank** (system tray branch) | Wayland | Respects `ItemIsMenu` | Tray icons as dock docklets |
 | **Waybar** | Wayland | `Activate` or menu if `ItemIsMenu=true` | Needs `libdbusmenu-gtk3` |
 | **swaybar** (Sway) | Wayland | Respects `ItemIsMenu` | Uses `sd-bus` directly |
 | **Ironbar** | Wayland | Opens menu | Absolute file paths as icon names not resolved — use theme names |
